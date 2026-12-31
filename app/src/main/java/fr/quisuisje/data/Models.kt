@@ -52,6 +52,7 @@ data class RawCharacter(
     val name: String,
     val imageQuery: String,
     val wikiTitle: String,
+    val imageUrl: String? = null,
     val tags: List<String> = emptyList(),
 )
 
@@ -77,6 +78,7 @@ data class PlayableCharacter(
     val groupTitle: String,
     val imageQuery: String,
     val wikiTitle: String,
+    val imageUrl: String? = null,
     val imageSource: ImageSource,
     val accentSeed: Int,
 )

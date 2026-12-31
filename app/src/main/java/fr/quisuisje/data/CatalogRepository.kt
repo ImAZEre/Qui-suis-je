@@ -54,6 +54,7 @@ class CatalogRepository(context: Context) {
             groupTitle = groupTitle,
             imageQuery = imageQuery,
             wikiTitle = wikiTitle,
+            imageUrl = imageUrl?.takeIf { it.isNotBlank() },
             imageSource = source,
             accentSeed = id.hashCode(),
         )

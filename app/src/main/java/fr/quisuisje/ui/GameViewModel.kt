@@ -296,7 +296,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         upcoming.forEach { character ->
             viewModelScope.launch {
-                val url = portraits.resolve(character) ?: return@launch
+                val url = character.imageUrl ?: portraits.resolve(character) ?: return@launch
                 val request = ImageRequest.Builder(app).data(url).build()
                 app.imageLoader.enqueue(request)
             }

@@ -63,7 +63,7 @@ def unique_id(prefix: str, name: str, used: set[str]) -> str:
 
 
 def split_names(blob: str) -> list[str]:
-    names = [part.strip() for part in blob.split(",")]
+    names = [part.strip().rstrip(".") for part in blob.split(",")]
     return [name for name in names if name]
 
 
