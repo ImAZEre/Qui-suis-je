@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,13 +19,16 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fr.quisuisje.data.PlayableCharacter
 import fr.quisuisje.ui.GameUiState
+import fr.quisuisje.ui.components.CharacterPortrait
 import fr.quisuisje.ui.theme.CardNight
 import fr.quisuisje.ui.theme.Coral
 import fr.quisuisje.ui.theme.Gold
@@ -61,7 +66,7 @@ fun EndScreen(
             if (found.isNotEmpty()) {
                 item { Text("Trouvés", color = Mint, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
                 itemsIndexed(found, key = { index, result -> "f-$index-${result.character.id}" }) { _, result ->
-                    ResultRow(result.character.name, result.character.groupTitle, Mint)
+                    ResultRow(result.character, Mint)
                 }
             }
             if (passed.isNotEmpty()) {
@@ -70,7 +75,7 @@ fun EndScreen(
                     Text("Passés", color = Coral, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
                 itemsIndexed(passed, key = { index, result -> "p-$index-${result.character.id}" }) { _, result ->
-                    ResultRow(result.character.name, result.character.groupTitle, Coral)
+                    ResultRow(result.character, Coral)
                 }
             }
             if (state.results.isEmpty()) {
@@ -94,15 +99,25 @@ fun EndScreen(
 }
 
 @Composable
-private fun ResultRow(name: String, group: String, color: Color) {
-    Column(
+private fun ResultRow(character: PlayableCharacter, color: Color) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(CardNight)
             .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(name, color = color, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        Text(group, color = Muted, fontSize = 13.sp)
+        CharacterPortrait(
+            character = character,
+            url = character.imageUrl,
+            modifier = Modifier.size(56.dp),
+            initialsSize = 18.sp,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(character.name, color = color, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(character.groupTitle, color = Muted, fontSize = 13.sp)
+        }
     }
 }

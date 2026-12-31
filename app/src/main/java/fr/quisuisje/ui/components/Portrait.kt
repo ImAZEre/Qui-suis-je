@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -24,6 +25,7 @@ fun CharacterPortrait(
     character: PlayableCharacter,
     url: String?,
     modifier: Modifier = Modifier,
+    initialsSize: TextUnit = 64.sp,
 ) {
     val shape = RoundedCornerShape(28.dp)
     Box(
@@ -35,7 +37,7 @@ fun CharacterPortrait(
         Text(
             text = initialsOf(character.name),
             color = Color.White,
-            fontSize = 64.sp,
+            fontSize = initialsSize,
             fontWeight = FontWeight.Black,
         )
         if (!url.isNullOrBlank()) {

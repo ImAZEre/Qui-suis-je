@@ -30,21 +30,29 @@ class PortraitRepository(context: Context) {
         loadDiskCache()
     }
 
-    fun cachedUrl(character: PlayableCharacter): String? = memory[character.id]
+    fun cachedUrl(character: PlayableCharacter): String? {
+        character.imageUrl?.takeIf { it.isNotBlank() }?.let { return it }
+        return memory[character.id]
+    }
 
     suspend fun resolve(character: PlayableCharacter): String? = withContext(Dispatchers.IO) {
-        memory[character.id]?.let { return@withContext it }
+        cachedUrl(character)?.let { url ->
+            memory[character.id] = url
+            return@withContext url
+        }
         if (character.id in misses) return@withContext null
-        val url = try {
+        val lookup = try {
             when (character.imageSource) {
                 ImageSource.ANIME -> resolveAnime(character)
                 ImageSource.WIKIPEDIA -> resolveWikipedia(character)
             }
         } catch (_: Exception) {
-            null
+            Lookup(url = null, complete = false)
         }
+        val url = lookup.url
         if (url.isNullOrBlank()) {
-            misses += character.id
+            // Only remember a miss when every source answered and none had an image.
+            if (lookup.complete) misses += character.id
             null
         } else {
             memory[character.id] = url
@@ -53,45 +61,71 @@ class PortraitRepository(context: Context) {
         }
     }
 
-    private fun resolveAnime(character: PlayableCharacter): String? {
-        val queries = queryVariants(character.imageQuery)
-        for (query in queries) {
-            jikan(query)?.let { return it }
+    private fun resolveAnime(character: PlayableCharacter): Lookup {
+        var complete = true
+        val queries = queryVariants(character.imageQuery) + queryVariants(character.name)
+        for (query in queries.distinct()) {
+            when (val hit = jikan(query)) {
+                is SourceHit.Found -> return Lookup(hit.url, complete = true)
+                SourceHit.Miss -> Unit
+                SourceHit.Error -> complete = false
+            }
         }
-        for (query in queries) {
-            anilist(query)?.let { return it }
+        for (query in queries.distinct()) {
+            when (val hit = anilist(query)) {
+                is SourceHit.Found -> return Lookup(hit.url, complete = true)
+                SourceHit.Miss -> Unit
+                SourceHit.Error -> complete = false
+            }
         }
-        return null
+        return Lookup(null, complete)
     }
 
-    private fun resolveWikipedia(character: PlayableCharacter): String? {
-        val titles = linkedSetOf(character.wikiTitle, character.name, character.name.substringBefore(" ("))
-        for (title in titles) {
-            wikipedia("fr", title)?.let { return it }
+    private fun resolveWikipedia(character: PlayableCharacter): Lookup {
+        var complete = true
+        val titles = linkedSetOf(
+            character.wikiTitle,
+            character.name,
+            character.name.substringBefore(" (").trim(),
+        ).map { it.trim().trimEnd('.') }.filter { it.isNotBlank() }
+        for (lang in listOf("fr", "en")) {
+            for (title in titles) {
+                when (val hit = wikipedia(lang, title)) {
+                    is SourceHit.Found -> return Lookup(hit.url, complete = true)
+                    SourceHit.Miss -> Unit
+                    SourceHit.Error -> complete = false
+                }
+            }
         }
-        for (title in titles) {
-            wikipedia("en", title)?.let { return it }
-        }
-        return null
+        return Lookup(null, complete)
     }
 
-    private fun jikan(query: String): String? {
-        val url = "https://api.jikan.moe/v4/characters?q=${Uri.encode(query)}&limit=1"
-        val body = get(url) ?: return null
-        val data = JSONObject(body).optJSONArray("data") ?: return null
-        if (data.length() == 0) return null
-        val images = data.getJSONObject(0).optJSONObject("images") ?: return null
-        val jpg = images.optJSONObject("jpg")
-        val webp = images.optJSONObject("webp")
-        return jpg?.optString("image_url")?.takeIf { it.isNotBlank() && it != "null" }
-            ?: webp?.optString("image_url")?.takeIf { it.isNotBlank() && it != "null" }
+    private fun jikan(query: String): SourceHit {
+        val url = "https://api.jikan.moe/v4/characters?q=${Uri.encode(query)}&limit=3"
+        val body = get(url) ?: return SourceHit.Error
+        return try {
+            val data = JSONObject(body).optJSONArray("data") ?: return SourceHit.Miss
+            for (index in 0 until data.length()) {
+                val images = data.getJSONObject(index).optJSONObject("images") ?: continue
+                val jpg = images.optJSONObject("jpg")
+                val webp = images.optJSONObject("webp")
+                val image = jpg?.optString("image_url")?.takeIf { it.isNotBlank() && it != "null" }
+                    ?: webp?.optString("image_url")?.takeIf { it.isNotBlank() && it != "null" }
+                if (!image.isNullOrBlank() && "questionmark" !in image) {
+                    return SourceHit.Found(image)
+                }
+            }
+            SourceHit.Miss
+        } catch (_: Exception) {
+            SourceHit.Error
+        }
     }
 
-    private fun anilist(query: String): String? {
+    private fun anilist(query: String): SourceHit {
         val payload = JSONObject()
             .put(
                 "query",
-                "query (${'$'}search: String) { Character(search: ${'$'}search) { image { large } } }",
+                "query (${'$'}search: String) { Page(perPage: 5) { characters(search: ${'$'}search) { image { large } } } }",
             )
             .put("variables", JSONObject().put("search", query))
             .toString()
@@ -101,24 +135,42 @@ class PortraitRepository(context: Context) {
             .header("User-Agent", USER_AGENT)
             .post(payload.toRequestBody(jsonMedia))
             .build()
-        val body = execute(request) ?: return null
-        val image = JSONObject(body)
-            .optJSONObject("data")
-            ?.optJSONObject("Character")
-            ?.optJSONObject("image")
-            ?: return null
-        return image.optString("large").takeIf { it.isNotBlank() && it != "null" }
+        val body = execute(request) ?: return SourceHit.Error
+        return try {
+            val characters = JSONObject(body)
+                .optJSONObject("data")
+                ?.optJSONObject("Page")
+                ?.optJSONArray("characters")
+                ?: return SourceHit.Miss
+            for (index in 0 until characters.length()) {
+                val image = characters.getJSONObject(index)
+                    .optJSONObject("image")
+                    ?.optString("large")
+                    ?.takeIf { it.isNotBlank() && it != "null" && "default" !in it }
+                if (!image.isNullOrBlank()) return SourceHit.Found(image)
+            }
+            SourceHit.Miss
+        } catch (_: Exception) {
+            SourceHit.Error
+        }
     }
 
-    private fun wikipedia(lang: String, title: String): String? {
+    private fun wikipedia(lang: String, title: String): SourceHit {
         val encoded = Uri.encode(title.replace(' ', '_'))
         val url = "https://$lang.wikipedia.org/api/rest_v1/page/summary/$encoded"
-        val body = get(url) ?: return null
-        val json = JSONObject(body)
-        val thumb = json.optJSONObject("thumbnail")?.optString("source")
-        val original = json.optJSONObject("originalimage")?.optString("source")
-        return thumb?.takeIf { it.isNotBlank() && it != "null" }
-            ?: original?.takeIf { it.isNotBlank() && it != "null" }
+        val body = get(url) ?: return SourceHit.Error
+        if (body.isBlank()) return SourceHit.Miss
+        return try {
+            val json = JSONObject(body)
+            if (json.optString("type") == "disambiguation") return SourceHit.Miss
+            val thumb = json.optJSONObject("thumbnail")?.optString("source")
+            val original = json.optJSONObject("originalimage")?.optString("source")
+            val image = thumb?.takeIf { it.isNotBlank() && it != "null" }
+                ?: original?.takeIf { it.isNotBlank() && it != "null" }
+            if (image.isNullOrBlank()) SourceHit.Miss else SourceHit.Found(image)
+        } catch (_: Exception) {
+            SourceHit.Error
+        }
     }
 
     private fun get(url: String): String? {
@@ -131,19 +183,25 @@ class PortraitRepository(context: Context) {
     }
 
     private fun execute(request: Request): String? {
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            return response.body?.string()
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (response.code == 404) return ""
+                if (!response.isSuccessful) return null
+                response.body?.string()
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
     private fun queryVariants(name: String): List<String> {
-        val variants = linkedSetOf(name)
-        val before = name.substringBefore(" (").trim()
+        val cleaned = name.trim().trimEnd('.')
+        val variants = linkedSetOf(cleaned)
+        val before = cleaned.substringBefore(" (").trim()
         if (before.isNotBlank()) variants += before
-        val inside = name.substringAfter("(", "").substringBefore(")").trim()
+        val inside = cleaned.substringAfter("(", "").substringBefore(")").trim()
         if (inside.isNotBlank()) variants += inside
-        return variants.toList()
+        return variants.filter { it.isNotBlank() }
     }
 
     private fun loadDiskCache() {
@@ -171,7 +229,15 @@ class PortraitRepository(context: Context) {
         }
     }
 
+    private data class Lookup(val url: String?, val complete: Boolean)
+
+    private sealed class SourceHit {
+        data class Found(val url: String) : SourceHit()
+        data object Miss : SourceHit()
+        data object Error : SourceHit()
+    }
+
     companion object {
-        private const val USER_AGENT = "QuiSuisJe/1.0 (Android; https://quisuisje.local)"
+        const val USER_AGENT = "QuiSuisJe/1.0 (Android; https://github.com/ImAZEre/Qui-suis-je)"
     }
 }

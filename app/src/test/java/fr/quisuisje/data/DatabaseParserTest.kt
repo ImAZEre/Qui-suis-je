@@ -37,6 +37,23 @@ class DatabaseParserTest {
 
         val ids = DatabaseParser.allIds(database)
         assertEquals(ids.size, ids.toSet().size)
+
+        val characters = database.anime.works.flatMap { it.characters } +
+            database.history.periods.flatMap { it.characters } +
+            database.celebrities.themes.flatMap { it.characters }
+        assertEquals(3506, characters.size)
+        val withImage = characters.count { !it.imageUrl.isNullOrBlank() }
+        val missing = characters.size - withImage
+        assertTrue(
+            "La plupart des personnages doivent avoir une URL de portrait, trouvé $withImage / ${characters.size} (manquants: $missing)",
+            withImage >= 3390,
+        )
+        characters.filter { !it.imageUrl.isNullOrBlank() }.forEach { character ->
+            assertTrue(character.imageUrl!!.startsWith("https://"))
+        }
+        characters.filter { it.name.endsWith(".") }.forEach { character ->
+            throw AssertionError("Nom avec point final: ${character.name}")
+        }
     }
 
     private fun databaseFile(): File {
